@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    container_name: reviewer_app
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgres://user:password@db:5432/reviewer_db?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/stats"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  db:
+    image: postgres:15-alpine
+    container_name: reviewer_db
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: reviewer_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/migrations/000001_init.sql:/docker-entrypoint-initdb.d/init.sql
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d reviewer_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  tester:
+    image: golang:1.24-alpine
+    container_name: reviewer_tester
+    working_dir: /app
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgres://user:password@db:5432/reviewer_db?sslmode=disable
+    depends_on:
+      - db
+    command: >
+      sh -c "
+      go install go.uber.org/mock/mockgen@latest &&
+      go get go.uber.org/mock/gomock &&
+      go generate ./... &&
+      echo 'Running Tests...' &&
+      go test -v ./...
+      "
+
+  contract-validator:
+    image: schemathesis/schemathesis:stable
+    container_name: reviewer_contract_check
+    volumes:
+      - ./docs/openapi.yaml:/openapi.yaml
+    depends_on:
+      app:
+        condition: service_healthy
+    command: >
+      run 
+      --checks all 
+      --exclude-checks status_code_conformance
+      --max-examples 10
+      --url http://app:8080
+      /openapi.yaml
+
+volumes:
+  postgres_data:

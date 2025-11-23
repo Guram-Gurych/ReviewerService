@@ -1,0 +1,65 @@
+run:
+  timeout: 3m
+  go: '1.24'
+  skip-dirs:
+    - vendor
+    - bin
+
+linters:
+  disable-all: true
+  enable:
+    - errcheck
+    - gosimple
+    - govet
+    - ineffassign
+    - staticcheck
+    - typecheck
+    - unused
+
+    - revive
+    - goimports
+    - gocritic
+
+    - gosec
+    - bodyclose
+    - sqlclosecheck
+    - noctx
+    - prealloc
+
+linters-settings:
+  govet:
+    enable:
+      - shadow
+
+  gocritic:
+    enabled-tags:
+      - diagnostic
+      - experimental
+      - opinionated
+      - performance
+      - style
+    disabled-checks:
+      - whyNoLint
+
+  gosec:
+    excludes:
+      - G104
+
+  revive:
+    rules:
+      - name: exported
+        severity: warning
+        disabled: false
+        arguments:
+          - "checkPrivateReceivers"
+      - name: package-comments
+        severity: warning
+        disabled: true
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - gosec
+        - noctx
+        - bodyclose
