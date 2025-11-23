@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Guram-Gurych/ReviewerService/internal/apperror"
 	models "github.com/Guram-Gurych/ReviewerService/internal/model"
@@ -62,8 +63,14 @@ func (h *Handler) handleError(w http.ResponseWriter, err error) {
 	}
 }
 
-func containsNullByte(s string) bool {
-	return strings.Contains(s, "\x00")
+func sanitize(s string) (string, bool) {
+	if !utf8.ValidString(s) {
+		return "", false
+	}
+	if strings.Contains(s, "\x00") {
+		return strings.ReplaceAll(s, "\x00", ""), true
+	}
+	return s, true
 }
 
 func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
@@ -77,10 +84,13 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 		h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "team_name is required")
 		return
 	}
-	if containsNullByte(*team.Name) {
-		h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid chars in team_name")
+
+	safeName, ok := sanitize(*team.Name)
+	if !ok {
+		h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid encoding")
 		return
 	}
+	*team.Name = safeName
 
 	if team.Members == nil {
 		h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "members array is required")
@@ -92,19 +102,23 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "member user_id is required")
 			return
 		}
-		if containsNullByte(*team.Members[i].ID) {
-			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid chars in user_id")
+		safeID, ok := sanitize(*team.Members[i].ID)
+		if !ok {
+			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid encoding")
 			return
 		}
+		*team.Members[i].ID = safeID
 
 		if team.Members[i].Username == nil {
 			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "member username is required")
 			return
 		}
-		if containsNullByte(*team.Members[i].Username) {
-			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid chars in username")
+		safeUsername, ok := sanitize(*team.Members[i].Username)
+		if !ok {
+			h.respondError(w, http.StatusBadRequest, "TEAM_EXISTS", "invalid encoding")
 			return
 		}
+		*team.Members[i].Username = safeUsername
 
 		team.Members[i].TeamName = team.Name
 	}
@@ -124,13 +138,22 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getTeam(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Query().Get("team_name")
-	if name == "" {
+	values := r.URL.Query()
+	names, ok := values["team_name"]
+
+	if !ok || len(names) == 0 || names[0] == "" {
 		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "team_name is required")
 		return
 	}
-	if containsNullByte(name) {
-		h.respondError(w, http.StatusBadRequest, "NOT_FOUND", "invalid chars in team_name")
+
+	if len(names) > 1 {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "multiple team_name parameters provided")
+		return
+	}
+
+	name, valid := sanitize(names[0])
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
 
@@ -153,10 +176,12 @@ func (h *Handler) setUserActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if containsNullByte(req.UserID) {
-		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "invalid chars in user_id")
+	safeID, valid := sanitize(req.UserID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
+	req.UserID = safeID
 
 	if err := h.validator.Struct(req); err != nil {
 		h.respondError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
@@ -173,15 +198,22 @@ func (h *Handler) setUserActive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getUserPRs(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	values := r.URL.Query()
+	ids, ok := values["user_id"]
 
-	if userID == "" {
+	if !ok || len(ids) == 0 || ids[0] == "" {
 		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "user_id is required")
 		return
 	}
 
-	if containsNullByte(userID) {
-		h.respondError(w, http.StatusBadRequest, "NOT_FOUND", "invalid user_id format")
+	if len(ids) > 1 {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "multiple user_id parameters provided")
+		return
+	}
+
+	userID, valid := sanitize(ids[0])
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
 
@@ -221,8 +253,20 @@ func (h *Handler) createPR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if containsNullByte(pr.ID) || containsNullByte(pr.Name) || containsNullByte(pr.AuthorID) {
-		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "invalid characters in input")
+	var valid bool
+	pr.ID, valid = sanitize(pr.ID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
+		return
+	}
+	pr.Name, valid = sanitize(pr.Name)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
+		return
+	}
+	pr.AuthorID, valid = sanitize(pr.AuthorID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
 
@@ -249,12 +293,13 @@ func (h *Handler) mergePR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if containsNullByte(req.ID) {
-		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "invalid characters in id")
+	safeID, valid := sanitize(req.ID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
 
-	pr, err := h.service.MergePR(r.Context(), req.ID)
+	pr, err := h.service.MergePR(r.Context(), safeID)
 	if err != nil {
 		h.handleError(w, err)
 		return
@@ -273,8 +318,15 @@ func (h *Handler) reassignReviewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if containsNullByte(req.PRID) || containsNullByte(req.OldUserID) {
-		h.respondError(w, http.StatusNotFound, "NOT_FOUND", "invalid characters in input")
+	var valid bool
+	req.PRID, valid = sanitize(req.PRID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
+		return
+	}
+	req.OldUserID, valid = sanitize(req.OldUserID)
+	if !valid {
+		h.respondError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid encoding")
 		return
 	}
 
